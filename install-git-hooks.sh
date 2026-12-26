@@ -1,27 +1,24 @@
 #!/usr/bin/env bash
-# install-hooks.sh —— clone 后跑一次：./install-hooks.sh
 set -euo pipefail
+root="$(git rev-parse --show-toplevel)" || { echo "不是git仓库"; exit 1; }; cd "$root"
+[ -d .githooks ] || { echo "缺 .githooks/"; exit 1; }
 
-# 1) 找到仓库根（在子目录里跑也行）
-root="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "❌ 不是 git 仓库"; exit 1; }
-cd "$root"
-[ -d .githooks ] || { echo "❌ 没有 .githooks 目录"; exit 1; }
+# 1. 如果全局设过 core.hooksPath，提醒一下（本地设置会覆盖它）
+g="$(git config --global --get core.hooksPath || true)"; [ -n "$g" ] && echo "⚠️ 全局 core.hooksPath=$g，本仓库将用 .githooks 覆盖"
 
-# 2) 关键一步：开关写进 .git/config（这台机器只做这一次）
-# .githooks目录成为git hooks存放目录, 原.git/hooks目录不再有效
-git config core.hooksPath .githooks
+# 2. 关键开关：只对本仓库生效，写进 .git/config（不会 push）
+git config --local core.hooksPath .githooks
 
-# 3) 给文件加可执行位（Windows clone / 下载 zip 常丢）
-find .githooks -type f \( -name '*.sh' -o ! -name '*.*' \) -exec chmod +x {} +
+# 3. 磁盘加可执行位
+chmod +x .githooks/pre-commit
+find .githooks/pre-commit.d -name '*.sh' -exec chmod +x {} +
 
-# 4) 修正 git 索引里的权限位（当初若以 644 提交过）
-n=0
-while read -r mode _ _ path; do
-  [ "$mode" = "100755" ] && continue
-  git update-index --chmod=+x -- "$path" && n=$((n+1))
+# 4. 修正 git 索引里的权限位（Mac/Linux 一般已带，Windows/下载zip常是644）
+n=0; while read -r m _ _ p; do
+  case "$p" in .githooks/pre-commit|.githooks/pre-commit.d/*.sh)
+    [ "$m" = 100755 ] && continue; git update-index --chmod=+x -- "$p" && n=$((n+1));; esac
 done < <(git ls-files -s .githooks)
-[ "$n" -gt 0 ] && echo "ℹ️  已把 $n 个钩子在索引中标记为可执行，请再 commit 一次"
+[ $n -gt 0 ] && echo "⚠️ 改了 $n 个索引权限，请 git add .githooks && git commit -m 'fix perms'"
 
-echo "✅ core.hooksPath = $(git config --get core.hooksPath)"
-echo "✅ 已安装钩子："
-(cd .githooks && find . -maxdepth 2 -type f | sort | sed 's/^/   /')
+echo "✅ Git 现在读：$(git rev-parse --git-path hooks)  （= .githooks 就对了）"
+echo "冒烟测试："; .githooks/pre-commit && echo "✅ 安装完成，以后 commit 自动跑；跳过用 git commit --no-verify"

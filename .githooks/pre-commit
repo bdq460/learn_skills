@@ -1,13 +1,29 @@
 #!/usr/bin/env bash
-# 主 pre-commit：依次运行 pre-commit.d/ 下所有 *.sh
-set -e
-d="$(cd "$(dirname "$0")" && pwd)/pre-commit.d"
+# .githooks/pre-commit —— 由 core.hooksPath=.githooks 触发
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
+root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"; cd "$root"
+if [ -t 1 ]; then C="\033[36m";G="\033[32m";R="\033[31m";B="\033[1m";X="\033[0m"; else C="";G="";R="";B="";X=""; fi
 
-echo "━━━━━━━ pre-commit 开始 ━━━━━━━"
-for f in "$d"/*.sh; do
-  [ -f "$f" ] || continue
-  echo "▶ $(basename "$f")"
-  bash "$f" || { echo "❌ $(basename "$f") 失败 → 已阻止 commit"; exit 1; }
+echo "${B}${C}━━━━━━━━ pre-commit（本地 $(hostname)） ━━━━━━━━${X}"
+
+# 自检：确认 git 真的指向 .githooks
+cur="$(git config --local --get core.hooksPath || true)"
+[ "$cur" = ".githooks" ] || echo "${R}⚠️ core.hooksPath='$cur'，应为 .githooks${X}" >&2
+
+# 按文件名顺序跑 pre-commit.d/*.sh，任一非 0 → 阻止 commit
+shopt -s nullglob
+for f in "$here"/pre-commit.d/*.sh; do
+  n=$(basename "$f")
+  [ -x "$f" ] || { echo "${R}⏭ $n 不可执行，跳过（chmod +x 修复）${X}"; continue; }
+  echo "${B}▶ $n${X}"
+  "$f" || { echo "${R}❌ $n 失败 → 已阻止本次 commit${X}"; exit 1; }
 done
-echo "✅ 全部 pre-commit 检查通过"
-exit 0
+
+# 链式回调老的 .git/hooks/pre-commit（因为设了 core.hooksPath 后 .git/hooks 被绕过，这里手动补回来）
+old="$(git rev-parse --git-dir)/hooks/pre-commit"
+if [ -x "$old" ] && [ "$(cd "$(dirname "$old")" && pwd -P)" != "$(cd "$here" && pwd -P)" ]; then
+  echo "${B}▶ 回调 .git/hooks/pre-commit${X}"; "$old" || exit 1
+fi
+
+echo "${G}✅ pre-commit 全部通过${X}"; exit 0
